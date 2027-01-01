@@ -1,6 +1,6 @@
 [package]
 name = "openlogi-async-hid"
-version = "0.5.3-openlogi.2"
+version = "0.5.3-openlogi.3"
 authors = [ "sidit77", "OpenLogi contributors" ]
 repository = "https://github.com/AprilNEA/async-hid"
 description = "OpenLogi-maintained async Rust library for interacting with HID devices"

@@ -11,6 +11,12 @@ use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED, FIL
 use crate::backend::win32::check_error;
 use crate::{ensure, HidError, HidResult};
 
+/// The longest string buffer, in UTF-16 units, that every USB device answers correctly.
+///
+/// For a buffer of 127 units or more, the HID driver reports success for some USB devices but stores a broken string.
+/// hidapi uses the same limit.
+const STRING_BUFFER_LEN: usize = 126;
+
 #[derive(Debug, Eq, PartialEq)]
 #[repr(transparent)]
 pub struct Device(HANDLE);
@@ -59,7 +65,7 @@ impl Device {
 
     #[track_caller]
     fn read_string(&self, func: unsafe fn(HANDLE, *mut c_void, u32) -> bool) -> Option<String> {
-        let mut buffer = [0u16; 512];
+        let mut buffer = [0u16; STRING_BUFFER_LEN];
         ensure!(unsafe { func(self.0, buffer.as_mut_ptr() as _, (size_of::<u16>() * buffer.len()) as u32) });
 
         let serial_number = buffer
@@ -112,5 +118,34 @@ impl PreparsedData {
 impl Drop for PreparsedData {
     fn drop(&mut self) {
         check_error(unsafe { HidD_FreePreparsedData(self.0) }).unwrap_or_else(|err| log::warn!("Failed to free preparsed data: {}", err))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::ManuallyDrop;
+
+    use super::*;
+
+    const SERIAL: &str = "2231FE70A1B2";
+
+    /// A Litra Glow answers a 1024-byte request with success and one random character (AprilNEA/OpenLogi#3020).
+    unsafe fn usb_device(_: HANDLE, buffer: *mut c_void, len: u32) -> bool {
+        let string = if len >= 127 * 2 { "\u{aae4}" } else { SERIAL };
+        let string: Vec<u16> = string.encode_utf16().chain([0]).collect();
+        assert!(size_of_val(string.as_slice()) <= len as usize);
+        unsafe {
+            buffer
+                .cast::<u16>()
+                .copy_from_nonoverlapping(string.as_ptr(), string.len())
+        };
+        true
+    }
+
+    #[test]
+    fn usb_device_returns_its_whole_serial() {
+        // The fake ignores the handle, so there is nothing to close.
+        let device = ManuallyDrop::new(Device(HANDLE::default()));
+        assert_eq!(device.read_string(usb_device).as_deref(), Some(SERIAL));
     }
 }
